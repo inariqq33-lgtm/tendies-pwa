@@ -30,11 +30,42 @@
   .project b { font-size: 16px; }
   .project .row { margin: 6px 0 0; }
   #msg { color: #aaa; white-space: pre-line; margin: 8px 0; min-height: 1.2em; }
-  #stage { position: relative; width: 100%; max-width: 260px; aspect-ratio: 402 / 874; margin: 12px auto;
-           border-radius: 34px; overflow: hidden; background: #000; touch-action: none; cursor: grab;
-           display: flex; align-items: center; justify-content: center; color: #666; font-size: 14px; }
-  #stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
-               pointer-events: none; transition: transform .12s ease-out; }
+
+  #stage {
+    position: relative;
+    width: 260px;
+    height: 565px;
+    margin: 12px auto;
+    border-radius: 34px;
+    overflow: hidden;
+    background: #000;
+    touch-action: none;
+    cursor: grab;
+    isolation: isolate;
+  }
+  #stage img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    pointer-events: none;
+    transition: transform .12s ease-out;
+  }
+  .lock-clock {
+    position: absolute;
+    top: 56px;
+    left: 0;
+    right: 0;
+    text-align: center;
+    color: #fff;
+    pointer-events: none;
+    text-shadow: 0 1px 6px rgba(0,0,0,.35);
+    z-index: 10;
+  }
+  .lock-clock .date { font-size: 13px; font-weight: 600; }
+  .lock-clock .time { font-size: 72px; font-weight: 700; line-height: 1; letter-spacing: -2px; }
+
   .layer { background: #1d1d1d; border-radius: 10px; padding: 10px; margin: 8px 0; }
   .layer.changed { outline: 1px solid #2d7ff9; }
   .layer img.thumb { width: 100%; border-radius: 8px; margin-top: 8px; }
@@ -377,15 +408,25 @@
       l.stageImg = img;
       stage.appendChild(img);
     });
+
+    const clock = document.createElement('div');
+    clock.className = 'lock-clock';
+    const now = new Date();
+    clock.innerHTML = `
+      <div class="date">${now.toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'short' })}</div>
+      <div class="time">${now.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</div>`;
+    stage.appendChild(clock);
+
     applyTilt();
   }
 
   function applyTilt() {
     layers.forEach(l => {
       if (!l.stageImg) return;
-      const d = l.depth * 4;
+      const d = l.depth * 3;
+      const s = dragging ? 1.06 : 1;
       l.stageImg.style.transform =
-        `translate(${(-tiltX * d).toFixed(2)}%, ${(-tiltY * d).toFixed(2)}%) scale(1.1)`;
+        `translate(${(-tiltX * d).toFixed(2)}%, ${(-tiltY * d).toFixed(2)}%) scale(${s})`;
     });
   }
 
