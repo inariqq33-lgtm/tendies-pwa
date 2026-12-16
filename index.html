@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Tendies">
+  <meta name="theme-color" content="#111111">
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" href="icon.png">
+  <title>Tendies</title>
+  <style>
+    body { margin: 0; font-family: -apple-system, sans-serif; background: #111; color: #eee;
+           padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom); }
+    h1 { font-size: 22px; text-align: center; }
+    label.btn { display: block; background: #2d7ff9; color: #fff; text-align: center;
+                padding: 14px; border-radius: 12px; font-size: 17px; cursor: pointer; }
+    input[type=file] { display: none; }
+    #status { margin: 16px 0; text-align: center; white-space: pre-line; color: #aaa; }
+    #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+    #grid img { width: 100%; border-radius: 12px; }
+    #grid a { color: #2d7ff9; font-size: 13px; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <h1>Tendies</h1>
+  <label class="btn">Импорт .tendies
+    <input type="file" id="file" accept="*/*">
+  </label>
+  <div id="status"></div>
+  <div id="grid"></div>
+
+  <script>
+    // TODO: разбор .tendies, когда будет известна структура файла.
+    // Функция должна вернуть массив { name, blob } с картинками.
+    async function parseTendies(file) {
+      throw new Error('Парсер .tendies ещё не реализован');
+    }
+
+    const input = document.getElementById('file');
+    const status = document.getElementById('status');
+    const grid = document.getElementById('grid');
+
+    input.addEventListener('change', async () => {
+      const file = input.files[0];
+      if (!file) return;
+      grid.innerHTML = '';
+      status.textContent = `Файл: ${file.name} (${file.size} байт)`;
+      try {
+        const wallpapers = await parseTendies(file);
+        for (const w of wallpapers) {
+          const url = URL.createObjectURL(w.blob);
+          const card = document.createElement('div');
+          card.innerHTML = `<img src="${url}" alt="${w.name}">
+            <a href="${url}" download="${w.name}.jpg">Сохранить</a>`;
+          grid.appendChild(card);
+        }
+      } catch (e) {
+        status.textContent += '\n' + e.message;
+      }
+    });
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('sw.js');
+    }
+  </script>
+</body>
+</html>
