@@ -39,18 +39,7 @@
     border-radius: 34px;
     overflow: hidden;
     background: #000;
-    touch-action: none;
-    cursor: grab;
     isolation: isolate;
-  }
-  #stage img {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    pointer-events: none;
-    transition: transform .12s ease-out;
   }
   .lock-clock {
     position: absolute;
@@ -108,7 +97,10 @@
     </label>
   </div>
 
-  <div class="tag" style="text-align:center">Перетаскивайте экран, чтобы увидеть эффект глубины (приблизительно)</div>
+  <div class="row">
+    <button class="btn gray" id="toLock">Экран блокировки</button>
+    <button class="btn" id="toHome">Разблокировка → Домой</button>
+  </div>
   <div id="stage"><span>Загрузка...</span></div>
   <div id="layers"></div>
 </section>
@@ -152,12 +144,12 @@
   // ---------- Состояние ----------
   let current = null;   // проект из базы: { id, name, created, updated, original, overrides, settings }
   let zip = null;       // открытый архив текущего проекта
-  let layers = [];      // слои для отображения
-  let tiltX = 0, tiltY = 0, dragging = false;
+  let layers = [];      // слои для отображения и замены
+  let model = null;     // данные из main.caml: слои, состояния, пружина
+  let stageState = 'Lock';
 
   const ROLES = ['фон', 'частицы', 'передний план'];
   const ORDER = ['background', 'floating', 'foreground'];
-  const DEPTH = { background: 0.25, floating: 0.6, foreground: 1 };
 
   // ---------- Утилиты ----------
   function escapeHtml(s) {
@@ -186,8 +178,8 @@
   function classify(name) {
     const lower = name.toLowerCase();
     const i = ORDER.findIndex(k => lower.includes(k));
-    if (i < 0) return { order: 1, depth: 0.5, role: 'слой' };
-    return { order: i, depth: DEPTH[ORDER[i]], role: ROLES[i] };
+    if (i < 0) return { order: 1, role: 'слой' };
+    return { order: i, role: ROLES[i] };
   }
 
   function labelOf(path) {
@@ -222,7 +214,7 @@
   // ---------- Навигация ----------
   function showProjects() {
     releaseLayers();
-    current = null; zip = null;
+    current = null; zip = null; model = null;
     $('viewProjects').hidden = false;
     $('viewProject').hidden = true;
     $('back').hidden = true;
@@ -322,10 +314,16 @@
       layers.push({
         file: n, w: bmp.width, h: bmp.height,
         orig: raw, current: blob, url: URL.createObjectURL(blob),
-        stageImg: null, card: null, ...classify(n)
+        stageImg: null, card: null, model: null, ...classify(n)
       });
     }
     layers.sort((a, b) => a.order - b.order || a.file.localeCompare(b.file));
+
+    // Геометрия и состояния из main.caml
+    model = await loadModel(zip);
+    layers.forEach(l => {
+      l.model = Object.values(model.layers).find(m => m.file === l.file) || null;
+    });
 
     $('fit').value = current.settings.fit;
     $('bg').value = current.settings.bg;
@@ -398,56 +396,151 @@
     });
   }
 
-  // ---------- Предпросмотр ----------
+  // ---------- Разбор архива: слои и состояния из main.caml ----------
+  function parseCaml(xml, base) {
+    const doc = new DOMParser().parseFromString(xml, 'application/xml');
+    const layers = {};
+    doc.querySelectorAll('CALayer').forEach(el => {
+      const id = el.getAttribute('id');
+      if (!id || id === 'root') return;
+      const img = el.querySelector('CGImage');
+      layers[id] = {
+        id,
+        name: el.getAttribute('name') || '',
+        bounds: el.getAttribute('bounds').split(' ').map(Number),     // x y w h
+        position: el.getAttribute('position').split(' ').map(Number), // x y
+        file: img ? base + '/' + img.getAttribute('src') : null
+      };
+    });
+
+    const states = {};
+    doc.querySelectorAll('LKState').forEach(st => {
+      const name = st.getAttribute('name');
+      const vals = states[name] || (states[name] = {});
+      st.querySelectorAll('LKStateSetValue').forEach(sv => {
+        const id = sv.getAttribute('targetId');
+        const key = sv.getAttribute('keyPath');
+        const v = Number(sv.querySelector('value').getAttribute('value'));
+        (vals[id] ||= {})[key] = v;
+      });
+    });
+
+    const a = doc.querySelector('LKStateTransition animation');
+    const spring = a ? {
+      mass: +a.getAttribute('mass'),
+      stiffness: +a.getAttribute('stiffness'),
+      damping: +a.getAttribute('damping'),
+      duration: +a.getAttribute('duration')
+    } : null;
+
+    return { layers, states, spring };
+  }
+
+  async function loadModel(zip) {
+    const model = { layers: {}, states: {}, spring: null };
+    const paths = Object.keys(zip.files)
+      .filter(p => /\/main\.caml$/.test(p))
+      .sort((a, b) => classify(a).order - classify(b).order);
+
+    for (const path of paths) {
+      const base = path.slice(0, path.lastIndexOf('/'));
+      const r = parseCaml(await zip.file(path).async('string'), base);
+      Object.assign(model.layers, r.layers);
+      for (const [s, vals] of Object.entries(r.states)) {
+        model.states[s] = Object.assign(model.states[s] || {}, vals);
+      }
+      model.spring = model.spring || r.spring;
+    }
+    return model;
+  }
+
+  // ---------- Предпросмотр по данным архива ----------
+  const STAGE_W = 402;     // ширина экрана в pt
+  const STAGE_PX = 260;    // ширина рамки предпросмотра
+  const SC = STAGE_PX / STAGE_W;
+
+  // Пружина из архива -> CSS linear(), если браузер поддерживает
+  function springEasing(sp) {
+    const m = sp.mass, k = sp.stiffness, c = sp.damping;
+    const steps = 40, dt = 1 / 480;
+    let x = 0, v = 0, t = 0;
+    const pts = [];
+    for (let i = 0; i <= steps; i++) {
+      const target = (i / steps) * sp.duration;
+      while (t < target) {
+        v += ((-k * (x - 1) - c * v) / m) * dt;
+        x += v * dt;
+        t += dt;
+      }
+      pts.push(x.toFixed(4));
+    }
+    return `linear(${pts.join(',')})`;
+  }
+
+  // Положение и размер слоя в рамке для нужного состояния
+  function geomFor(l, stateName) {
+    const ml = l.model;
+    if (!ml) return { left: 0, top: 0, width: STAGE_PX, height: STAGE_PX * 874 / 402 };
+    const st = ((model && model.states[stateName]) || {})[ml.id] || {};
+    const w = st['bounds.size.width'] ?? ml.bounds[2];
+    const h = st['bounds.size.height'] ?? ml.bounds[3];
+    const x = st['position.x'] ?? ml.position[0];
+    const y = st['position.y'] ?? ml.position[1];
+    return { left: (x - w / 2) * SC, top: (y - h / 2) * SC, width: w * SC, height: h * SC };
+  }
+
+  function kf(g) {
+    return { left: g.left + 'px', top: g.top + 'px', width: g.width + 'px', height: g.height + 'px' };
+  }
+
   function renderStage() {
     const stage = $('stage');
     stage.innerHTML = '';
+    stageState = 'Lock';
     layers.forEach(l => {
       const img = document.createElement('img');
       img.src = l.url;
+      Object.assign(img.style, kf(geomFor(l, 'Lock')), {
+        position: 'absolute', objectFit: 'fill', maxWidth: 'none'
+      });
       l.stageImg = img;
       stage.appendChild(img);
     });
 
     const clock = document.createElement('div');
     clock.className = 'lock-clock';
+    clock.id = 'clock';
     const now = new Date();
     clock.innerHTML = `
       <div class="date">${now.toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'short' })}</div>
       <div class="time">${now.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}</div>`;
     stage.appendChild(clock);
-
-    applyTilt();
   }
 
-  function applyTilt() {
+  // Переход между состояниями с пружиной из файла
+  function goTo(stateName) {
+    if (!model || !layers.length) return;
+    const sp = model.spring || { mass: 2, stiffness: 300, damping: 50, duration: 0.8 };
+    const easing = CSS.supports('transition-timing-function', 'linear(0, 1)')
+      ? springEasing(sp) : 'ease-out';
+
+    const clock = $('clock');
+    if (clock) clock.style.display = stateName === 'Home' ? 'none' : '';
+
     layers.forEach(l => {
       if (!l.stageImg) return;
-      const d = l.depth * 3;
-      const s = dragging ? 1.06 : 1;
-      l.stageImg.style.transform =
-        `translate(${(-tiltX * d).toFixed(2)}%, ${(-tiltY * d).toFixed(2)}%) scale(${s})`;
+      const from = geomFor(l, stageState);
+      const to = geomFor(l, stateName);
+      const a = l.stageImg.animate([kf(from), kf(to)], {
+        duration: sp.duration * 1000, easing, fill: 'forwards'
+      });
+      a.onfinish = () => { Object.assign(l.stageImg.style, kf(to)); a.cancel(); };
     });
+    stageState = stateName;
   }
 
-  function moveTilt(e) {
-    const r = $('stage').getBoundingClientRect();
-    tiltX = Math.max(-1, Math.min(1, (e.clientX - r.left) / r.width * 2 - 1));
-    tiltY = Math.max(-1, Math.min(1, (e.clientY - r.top) / r.height * 2 - 1));
-    applyTilt();
-  }
-
-  const stageEl = $('stage');
-  stageEl.addEventListener('pointerdown', e => {
-    if (!layers.length) return;
-    dragging = true;
-    stageEl.setPointerCapture(e.pointerId);
-    moveTilt(e);
-  });
-  stageEl.addEventListener('pointermove', e => { if (dragging) moveTilt(e); });
-  const endDrag = () => { dragging = false; tiltX = 0; tiltY = 0; applyTilt(); };
-  stageEl.addEventListener('pointerup', endDrag);
-  stageEl.addEventListener('pointercancel', endDrag);
+  $('toLock').addEventListener('click', () => goTo('Lock'));
+  $('toHome').addEventListener('click', () => goTo('Home'));
 
   // ---------- Настройки проекта ----------
   $('fit').addEventListener('change', async e => {
