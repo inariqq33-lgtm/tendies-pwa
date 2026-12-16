@@ -456,6 +456,7 @@
 
   // ---------- Предпросмотр по данным архива ----------
   const STAGE_W = 402;     // ширина экрана в pt
+  const STAGE_H = 874;     // высота экрана в pt
   const STAGE_PX = 260;    // ширина рамки предпросмотра
   const SC = STAGE_PX / STAGE_W;
 
@@ -477,20 +478,31 @@
     return `linear(${pts.join(',')})`;
   }
 
-  // Положение и размер слоя в рамке для нужного состояния
+  // Положение и размер слоя в рамке для нужного состояния.
+  // Координаты в CoreAnimation: начало слева снизу, поэтому y переворачиваем.
   function geomFor(l, stateName) {
     const ml = l.model;
-    if (!ml) return { left: 0, top: 0, width: STAGE_PX, height: STAGE_PX * 874 / 402 };
+    if (!ml) return { left: 0, top: 0, width: STAGE_PX, height: STAGE_PX * 874 / 402, rot: 0 };
     const st = ((model && model.states[stateName]) || {})[ml.id] || {};
     const w = st['bounds.size.width'] ?? ml.bounds[2];
     const h = st['bounds.size.height'] ?? ml.bounds[3];
     const x = st['position.x'] ?? ml.position[0];
     const y = st['position.y'] ?? ml.position[1];
-    return { left: (x - w / 2) * SC, top: (y - h / 2) * SC, width: w * SC, height: h * SC };
+    const rot = st['transform.rotation.z'] ?? 0;
+    return {
+      left: (x - w / 2) * SC,
+      top: (STAGE_H - y - h / 2) * SC,
+      width: w * SC,
+      height: h * SC,
+      rot
+    };
   }
 
   function kf(g) {
-    return { left: g.left + 'px', top: g.top + 'px', width: g.width + 'px', height: g.height + 'px' };
+    return {
+      left: g.left + 'px', top: g.top + 'px', width: g.width + 'px', height: g.height + 'px',
+      transform: `rotate(${-g.rot}rad)`
+    };
   }
 
   function renderStage() {
@@ -501,7 +513,7 @@
       const img = document.createElement('img');
       img.src = l.url;
       Object.assign(img.style, kf(geomFor(l, 'Lock')), {
-        position: 'absolute', objectFit: 'fill', maxWidth: 'none'
+        position: 'absolute', objectFit: 'contain', objectPosition: 'center', maxWidth: 'none'
       });
       l.stageImg = img;
       stage.appendChild(img);
