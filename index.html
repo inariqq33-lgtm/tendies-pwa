@@ -1,68 +1,458 @@
 <!DOCTYPE html>
 <html lang="ru">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-title" content="Tendies">
-  <meta name="theme-color" content="#111111">
-  <link rel="manifest" href="manifest.json">
-  <link rel="apple-touch-icon" href="icon.png">
-  <title>Tendies</title>
-  <style>
-    body { margin: 0; font-family: -apple-system, sans-serif; background: #111; color: #eee;
-           padding: env(safe-area-inset-top) 16px env(safe-area-inset-bottom); }
-    h1 { font-size: 22px; text-align: center; }
-    label.btn { display: block; background: #2d7ff9; color: #fff; text-align: center;
-                padding: 14px; border-radius: 12px; font-size: 17px; cursor: pointer; }
-    input[type=file] { display: none; }
-    #status { margin: 16px 0; text-align: center; white-space: pre-line; color: #aaa; }
-    #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
-    #grid img { width: 100%; border-radius: 12px; }
-    #grid a { color: #2d7ff9; font-size: 13px; text-decoration: none; }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#111111">
+<title>Tendies Studio</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, system-ui, sans-serif; background: #111; color: #eee;
+         padding: max(12px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom)); }
+  header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+  h2 { margin: 0; font-size: 22px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+  .btn { background: #2d7ff9; color: #fff; border: 0; border-radius: 10px; padding: 11px 14px;
+         font-size: 15px; cursor: pointer; display: inline-block; text-align: center; text-decoration: none; }
+  .btn.gray { background: #333; }
+  .btn.red { background: #b42318; }
+  .btn:disabled { opacity: .4; }
+  .btn[hidden], section[hidden] { display: none !important; }
+  input[type=file] { display: none; }
+  select, input[type=color] { background: #222; color: #eee; border: 1px solid #333; border-radius: 8px; padding: 6px; }
+  .card { background: #1b1b1b; border-radius: 12px; padding: 12px; margin: 10px 0; }
+  .card label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 6px 0; font-size: 14px; color: #ccc; }
+  .tag { font-size: 12px; color: #888; }
+  .project { background: #1b1b1b; border-radius: 12px; padding: 12px; margin: 8px 0; cursor: pointer; }
+  .project b { font-size: 16px; }
+  .project .row { margin: 6px 0 0; }
+  #msg { color: #aaa; white-space: pre-line; margin: 8px 0; min-height: 1.2em; }
+  #stage { position: relative; width: 100%; max-width: 260px; aspect-ratio: 402 / 874; margin: 12px auto;
+           border-radius: 34px; overflow: hidden; background: #000; touch-action: none; cursor: grab;
+           display: flex; align-items: center; justify-content: center; color: #666; font-size: 14px; }
+  #stage img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;
+               pointer-events: none; transition: transform .12s ease-out; }
+  .layer { background: #1d1d1d; border-radius: 10px; padding: 10px; margin: 8px 0; }
+  .layer.changed { outline: 1px solid #2d7ff9; }
+  .layer img.thumb { width: 100%; border-radius: 8px; margin-top: 8px; }
+</style>
 </head>
 <body>
-  <h1>Tendies</h1>
-  <label class="btn">Импорт .tendies
-    <input type="file" id="file" accept="*/*">
-  </label>
-  <div id="status"></div>
-  <div id="grid"></div>
+<header>
+  <button class="btn gray" id="back" hidden>←</button>
+  <h2 id="title">Проекты</h2>
+</header>
 
-  <script>
-    // TODO: разбор .tendies, когда будет известна структура файла.
-    // Функция должна вернуть массив { name, blob } с картинками.
-    async function parseTendies(file) {
-      throw new Error('Парсер .tendies ещё не реализован');
+<section id="viewProjects">
+  <div class="row">
+    <label class="btn">+ Новый проект<input type="file" id="newFile" accept="*/*"></label>
+  </div>
+  <div class="tag">Выберите файл .tendies, он станет основой нового проекта.</div>
+  <div id="projectList"></div>
+  <div id="empty" class="tag" hidden>Проектов пока нет.</div>
+</section>
+
+<section id="viewProject" hidden>
+  <div class="row">
+    <button class="btn gray" id="rename">Переименовать</button>
+    <button class="btn red" id="delete">Удалить</button>
+    <button class="btn" id="save">Сохранить .tendies</button>
+  </div>
+  <div id="msg"></div>
+
+  <div class="card">
+    <b>Настройки замены</b>
+    <label>Как вписывать картинку
+      <select id="fit">
+        <option value="cover">Заполнить (обрезать края)</option>
+        <option value="contain">Вписать (с полями)</option>
+        <option value="stretch">Растянуть</option>
+      </select>
+    </label>
+    <label>Цвет полей
+      <input type="color" id="bg" value="#000000">
+    </label>
+  </div>
+
+  <div class="tag" style="text-align:center">Перетаскивайте экран, чтобы увидеть эффект глубины (приблизительно)</div>
+  <div id="stage"><span>Загрузка...</span></div>
+  <div id="layers"></div>
+</section>
+
+<script>
+  const $ = id => document.getElementById(id);
+  const msg = $('msg');
+
+  // ---------- IndexedDB: хранение проектов ----------
+  const DB_NAME = 'tendies-studio', STORE = 'projects';
+  let dbPromise = null;
+
+  function openDb() {
+    if (!dbPromise) {
+      dbPromise = new Promise((res, rej) => {
+        const r = indexedDB.open(DB_NAME, 1);
+        r.onupgradeneeded = () => r.result.createObjectStore(STORE, { keyPath: 'id' });
+        r.onsuccess = () => res(r.result);
+        r.onerror = () => rej(r.error);
+      });
     }
+    return dbPromise;
+  }
 
-    const input = document.getElementById('file');
-    const status = document.getElementById('status');
-    const grid = document.getElementById('grid');
-
-    input.addEventListener('change', async () => {
-      const file = input.files[0];
-      if (!file) return;
-      grid.innerHTML = '';
-      status.textContent = `Файл: ${file.name} (${file.size} байт)`;
-      try {
-        const wallpapers = await parseTendies(file);
-        for (const w of wallpapers) {
-          const url = URL.createObjectURL(w.blob);
-          const card = document.createElement('div');
-          card.innerHTML = `<img src="${url}" alt="${w.name}">
-            <a href="${url}" download="${w.name}.jpg">Сохранить</a>`;
-          grid.appendChild(card);
-        }
-      } catch (e) {
-        status.textContent += '\n' + e.message;
-      }
+  async function dbRequest(mode, fn) {
+    const db = await openDb();
+    return new Promise((res, rej) => {
+      const t = db.transaction(STORE, mode);
+      const req = fn(t.objectStore(STORE));
+      t.oncomplete = () => res(req ? req.result : undefined);
+      t.onerror = () => rej(t.error);
+      t.onabort = () => rej(t.error);
     });
+  }
 
-    if ('serviceWorker' in navigator) {
-      navigator.serviceWorker.register('sw.js');
+  const dbAll    = () => dbRequest('readonly', s => s.getAll());
+  const dbGet    = id => dbRequest('readonly', s => s.get(id));
+  const dbPut    = p  => dbRequest('readwrite', s => s.put(p));
+  const dbDelete = id => dbRequest('readwrite', s => s.delete(id));
+
+  // ---------- Состояние ----------
+  let current = null;   // проект из базы: { id, name, created, updated, original, overrides, settings }
+  let zip = null;       // открытый архив текущего проекта
+  let layers = [];      // слои для отображения
+  let tiltX = 0, tiltY = 0, dragging = false;
+
+  const ROLES = ['фон', 'частицы', 'передний план'];
+  const ORDER = ['background', 'floating', 'foreground'];
+  const DEPTH = { background: 0.25, floating: 0.6, foreground: 1 };
+
+  // ---------- Утилиты ----------
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function safeFileName(s) {
+    return s.replace(/[\\/:*?"<>|]/g, '_').trim() || 'project';
+  }
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }
+
+  function newId() {
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  }
+
+  function classify(name) {
+    const lower = name.toLowerCase();
+    const i = ORDER.findIndex(k => lower.includes(k));
+    if (i < 0) return { order: 1, depth: 0.5, role: 'слой' };
+    return { order: i, depth: DEPTH[ORDER[i]], role: ROLES[i] };
+  }
+
+  function labelOf(path) {
+    const p = path.split('/');
+    return p.length >= 3 ? p[p.length - 3] + ' / ' + p[p.length - 1] : path;
+  }
+
+  // Вписывает картинку в размер слоя
+  async function fitToSize(file, w, h, mode, bg) {
+    const bmp = await createImageBitmap(file);
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (mode === 'stretch') {
+      ctx.drawImage(bmp, 0, 0, w, h);
+    } else {
+      if (mode === 'contain') { ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h); }
+      const s = mode === 'contain'
+        ? Math.min(w / bmp.width, h / bmp.height)
+        : Math.max(w / bmp.width, h / bmp.height);
+      const dw = bmp.width * s, dh = bmp.height * s;
+      ctx.drawImage(bmp, (w - dw) / 2, (h - dh) / 2, dw, dh);
     }
-  </script>
+    return new Promise(res => canvas.toBlob(res, 'image/png'));
+  }
+
+  async function persist() {
+    current.updated = Date.now();
+    await dbPut(current);
+  }
+
+  // ---------- Навигация ----------
+  function showProjects() {
+    releaseLayers();
+    current = null; zip = null;
+    $('viewProjects').hidden = false;
+    $('viewProject').hidden = true;
+    $('back').hidden = true;
+    $('title').textContent = 'Проекты';
+    msg.textContent = '';
+    renderList();
+  }
+
+  function showProjectView() {
+    $('viewProjects').hidden = true;
+    $('viewProject').hidden = false;
+    $('back').hidden = false;
+    $('title').textContent = current.name;
+  }
+
+  $('back').addEventListener('click', showProjects);
+
+  // ---------- Список проектов ----------
+  async function renderList() {
+    const list = (await dbAll()).sort((a, b) => b.updated - a.updated);
+    const box = $('projectList');
+    box.innerHTML = '';
+    $('empty').hidden = list.length > 0;
+
+    for (const p of list) {
+      const div = document.createElement('div');
+      div.className = 'project';
+      const date = new Date(p.updated).toLocaleString('ru-RU', { dateStyle: 'medium', timeStyle: 'short' });
+      const changed = Object.keys(p.overrides || {}).length;
+      div.innerHTML = `
+        <b>${escapeHtml(p.name)}</b>
+        <div class="tag">Изменено: ${date}${changed ? ` · заменено слоёв: ${changed}` : ''}</div>
+        <div class="row">
+          <button class="btn gray rm">Удалить</button>
+        </div>`;
+      div.addEventListener('click', e => {
+        if (e.target.closest('.rm')) return;
+        openProject(p.id);
+      });
+      div.querySelector('.rm').addEventListener('click', async () => {
+        if (!confirm(`Удалить проект «${p.name}»?`)) return;
+        await dbDelete(p.id);
+        renderList();
+      });
+      box.appendChild(div);
+    }
+  }
+
+  // Создание проекта из выбранного файла
+  $('newFile').addEventListener('change', async e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    const project = {
+      id: newId(),
+      name: file.name.replace(/\.tendies$/i, '') || 'Без названия',
+      created: Date.now(),
+      updated: Date.now(),
+      original: file,
+      overrides: {},
+      settings: { fit: 'cover', bg: '#000000' }
+    };
+    await dbPut(project);
+    openProject(project.id);
+  });
+
+  // ---------- Открытие проекта ----------
+  async function openProject(id) {
+    msg.textContent = 'Открываю проект...';
+    current = await dbGet(id);
+    if (!current) { showProjects(); return; }
+
+    try {
+      zip = await JSZip.loadAsync(current.original);
+    } catch (err) {
+      msg.textContent = 'Не удалось открыть файл: ' + err.message;
+      return;
+    }
+
+    const names = Object.keys(zip.files).filter(n => /\/assets\/[^/]+\.png$/i.test(n));
+    if (!names.length) {
+      msg.textContent = 'В файле не найдено PNG-слоёв';
+      return;
+    }
+
+    releaseLayers();
+    layers = [];
+    for (const n of names) {
+      const raw = new Blob([await zip.file(n).async('blob')], { type: 'image/png' });
+      const bmp = await createImageBitmap(raw);
+      let blob = raw;
+      const saved = current.overrides[n];
+      if (saved) {
+        blob = saved;
+        zip.file(n, saved);
+      }
+      layers.push({
+        file: n, w: bmp.width, h: bmp.height,
+        orig: raw, current: blob, url: URL.createObjectURL(blob),
+        stageImg: null, card: null, ...classify(n)
+      });
+    }
+    layers.sort((a, b) => a.order - b.order || a.file.localeCompare(b.file));
+
+    $('fit').value = current.settings.fit;
+    $('bg').value = current.settings.bg;
+
+    showProjectView();
+    buildLayerCards();
+    renderStage();
+    msg.textContent = `Слоёв: ${layers.length}. Изменения сохраняются автоматически.`;
+  }
+
+  function releaseLayers() {
+    layers.forEach(l => URL.revokeObjectURL(l.url));
+    layers = [];
+  }
+
+  // ---------- Слои ----------
+  function setLayer(l, blob, isOriginal) {
+    URL.revokeObjectURL(l.url);
+    l.current = blob;
+    l.url = URL.createObjectURL(blob);
+    zip.file(l.file, blob);
+
+    if (isOriginal) delete current.overrides[l.file];
+    else current.overrides[l.file] = blob;
+
+    l.card.classList.toggle('changed', !isOriginal);
+    l.card.querySelector('.thumb').src = l.url;
+    if (l.stageImg) l.stageImg.src = l.url;
+  }
+
+  function buildLayerCards() {
+    const box = $('layers');
+    box.innerHTML = '';
+    layers.forEach(l => {
+      const card = document.createElement('div');
+      card.className = 'layer' + (current.overrides[l.file] ? ' changed' : '');
+      card.innerHTML = `
+        <div class="tag">${escapeHtml(labelOf(l.file))}</div>
+        <div>${escapeHtml(l.role)} · ${l.w}×${l.h}</div>
+        <div class="row">
+          <label class="btn">Заменить<input type="file" accept="image/*"></label>
+          <button class="btn gray dl">Скачать</button>
+          <button class="btn gray reset">Оригинал</button>
+        </div>
+        <img class="thumb" src="${l.url}">`;
+      l.card = card;
+
+      card.querySelector('input').addEventListener('change', async ev => {
+        const img = ev.target.files[0];
+        ev.target.value = '';
+        if (!img) return;
+        msg.textContent = 'Обрабатываю картинку...';
+        const fitted = await fitToSize(img, l.w, l.h, current.settings.fit, current.settings.bg);
+        setLayer(l, fitted, false);
+        await persist();
+        msg.textContent = `Слой «${l.role}» заменён.`;
+      });
+
+      card.querySelector('.dl').addEventListener('click', () => {
+        downloadBlob(l.current, `${safeFileName(current.name)}-${l.role}-${l.w}x${l.h}.png`);
+      });
+
+      card.querySelector('.reset').addEventListener('click', async () => {
+        setLayer(l, l.orig, true);
+        await persist();
+        msg.textContent = `Слой «${l.role}» возвращён к оригиналу.`;
+      });
+
+      box.appendChild(card);
+    });
+  }
+
+  // ---------- Предпросмотр ----------
+  function renderStage() {
+    const stage = $('stage');
+    stage.innerHTML = '';
+    layers.forEach(l => {
+      const img = document.createElement('img');
+      img.src = l.url;
+      l.stageImg = img;
+      stage.appendChild(img);
+    });
+    applyTilt();
+  }
+
+  function applyTilt() {
+    layers.forEach(l => {
+      if (!l.stageImg) return;
+      const d = l.depth * 4;
+      l.stageImg.style.transform =
+        `translate(${(-tiltX * d).toFixed(2)}%, ${(-tiltY * d).toFixed(2)}%) scale(1.1)`;
+    });
+  }
+
+  function moveTilt(e) {
+    const r = $('stage').getBoundingClientRect();
+    tiltX = Math.max(-1, Math.min(1, (e.clientX - r.left) / r.width * 2 - 1));
+    tiltY = Math.max(-1, Math.min(1, (e.clientY - r.top) / r.height * 2 - 1));
+    applyTilt();
+  }
+
+  const stageEl = $('stage');
+  stageEl.addEventListener('pointerdown', e => {
+    if (!layers.length) return;
+    dragging = true;
+    stageEl.setPointerCapture(e.pointerId);
+    moveTilt(e);
+  });
+  stageEl.addEventListener('pointermove', e => { if (dragging) moveTilt(e); });
+  const endDrag = () => { dragging = false; tiltX = 0; tiltY = 0; applyTilt(); };
+  stageEl.addEventListener('pointerup', endDrag);
+  stageEl.addEventListener('pointercancel', endDrag);
+
+  // ---------- Настройки проекта ----------
+  $('fit').addEventListener('change', async e => {
+    if (!current) return;
+    current.settings.fit = e.target.value;
+    await persist();
+  });
+  $('bg').addEventListener('change', async e => {
+    if (!current) return;
+    current.settings.bg = e.target.value;
+    await persist();
+  });
+
+  // ---------- Действия проекта ----------
+  $('rename').addEventListener('click', async () => {
+    if (!current) return;
+    const name = prompt('Новое название проекта:', current.name);
+    if (!name || !name.trim()) return;
+    current.name = name.trim();
+    await persist();
+    $('title').textContent = current.name;
+  });
+
+  $('delete').addEventListener('click', async () => {
+    if (!current) return;
+    if (!confirm(`Удалить проект «${current.name}»? Это нельзя отменить.`)) return;
+    await dbDelete(current.id);
+    showProjects();
+  });
+
+  $('save').addEventListener('click', async () => {
+    if (!zip) return;
+    msg.textContent = 'Собираю файл...';
+    const out = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+    downloadBlob(new Blob([out], { type: 'application/octet-stream' }), safeFileName(current.name) + '.tendies');
+    msg.textContent = 'Файл сохранён.';
+  });
+
+  // ---------- Старт ----------
+  if (typeof JSZip === 'undefined') {
+    msg.textContent = 'Не загрузилась библиотека JSZip. Проверьте интернет и обновите страницу.';
+  }
+  if (navigator.storage && navigator.storage.persist) {
+    navigator.storage.persist().catch(() => {});
+  }
+  showProjects();
+</script>
 </body>
 </html>
